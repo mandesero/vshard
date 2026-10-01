@@ -24,6 +24,30 @@ vshard.router.bootstrap(big_timeout_opts)
 -- Trivial basic sanity test. Multireturn is not supported, should be truncated.
 vshard.router.map_callrw('echo', {1, 2, 3}, big_timeout_opts)
 
+-- Pass the remaining budget without changing the caller's arguments.
+budget_opts = {timeout = big_timeout, remaining_timeout_arg = 1}
+budget_args = {'placeholder'}
+budget_map = assert(vshard.router.map_callrw('echo', budget_args, budget_opts))
+assert(next(budget_map) ~= nil)
+for _, reply in pairs(budget_map) do                                            \
+    assert(reply[1] > 0 and reply[1] < big_timeout)                             \
+end
+assert(budget_args[1] == 'placeholder')
+assert(vshard.router.map_callrw('echo', box.NULL, budget_opts)) ~= nil
+
+-- Reject invalid positions before taking any storage references.
+for _, position in ipairs({0, 3}) do                                           \
+    budget_opts.remaining_timeout_arg = position                               \
+    local ok, err = pcall(vshard.router.map_callrw, 'echo', budget_args,         \
+                          budget_opts)                                        \
+    assert(not ok and tostring(err):find('remaining_timeout_arg', 1, true))    \
+end
+_ = test_run:switch('storage_1_a')
+assert(require('vshard.storage.ref').count == 0)
+_ = test_run:switch('storage_2_a')
+assert(require('vshard.storage.ref').count == 0)
+_ = test_run:switch('router_1')
+
 --
 -- Fail during connecting to storages. For the succeeded storages the router
 -- tries to send unref.
